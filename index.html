@@ -1274,6 +1274,7 @@
             let previousShowUnreadOnly = false;  // 进入作者筛选前的"只看未读"状态
             let previousPageBeforeAuthor = 1;  // 进入作者筛选前的页码
             let isAddingBook = false;  // 添加锁
+            let bookApplicationRealtimeChannel = null;
 
             // ========= 申请新增图书 =========
             let BOOK_APPLICATIONS = [];
@@ -2245,6 +2246,53 @@
                 }
             }
 
+            /** 开启申请表实时订阅，页面初始化调用一次 */
+            function setupBookApplicationRealtime(){
+                // 如果已经存在订阅，先销毁，防止重复订阅
+                if(bookApplicationRealtimeChannel){
+                    supabaseClient.removeChannel(bookApplicationRealtimeChannel);
+                    bookApplicationRealtimeChannel = null;
+                }
+
+                bookApplicationRealtimeChannel = supabaseClient
+                    .channel('channel-book-applications')
+                    .on(
+                        'postgres_changes',
+                        {
+                            event: '*', // * = INSERT / UPDATE / DELETE 全部事件
+                            schema: 'public',
+                            table: 'book_applications'
+                        },
+                        async (payload) => {
+                            console.log("📢 book_applications 发生数据库变更",payload.event,payload.new,payload.old);
+                            // 数据库发生变化，立刻重新拉取全部申请数据
+                            await loadBookApplicationsFromDB();
+                            // 更新管理员小红气泡角标
+                            updateAdminApplicationBadge();
+
+                            // --- 用户端：如果当前正处在【我添加的】tab，立刻刷新我的申请列表UI ---
+                            if(currentUser && currentTab === "myapply"){
+                                renderMyApplicationList();
+                            }
+
+                            // --- 管理员端：如果审核弹窗现在是打开状态，自动刷新弹窗内审核表格 ---
+                            const adminAppModal = $('adminAppModal');
+                            if(adminAppModal && adminAppModal.classList.contains('active')){
+                                renderAdminApplicationModalContent();
+                            }
+                        }
+                    )
+                    .subscribe((status)=>{
+                        console.log("📢申请实时订阅状态：",status);
+                    });
+            }
+
+            /** 页面卸载，清理订阅，防止内存泄漏 */
+            window.addEventListener('beforeunload',()=>{
+                if(bookApplicationRealtimeChannel){
+                    supabaseClient.removeChannel(bookApplicationRealtimeChannel);
+                }
+            });
 
             /**
              * 查重：同时检查主BOOKS表 和 BOOK_APPLICATIONS申请表，同名返回true
@@ -7124,6 +7172,8 @@
                 
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
+
+                setupBookApplicationRealtime();
 
                 renderTableHeader();
                 renderFilterPanel();
