@@ -2248,7 +2248,6 @@
 
             /** 开启申请表实时订阅，页面初始化调用一次 */
             function setupBookApplicationRealtime(){
-                // 如果已经存在订阅，先销毁，防止重复订阅
                 if(bookApplicationRealtimeChannel){
                     supabaseClient.removeChannel(bookApplicationRealtimeChannel);
                     bookApplicationRealtimeChannel = null;
@@ -2259,35 +2258,34 @@
                     .on(
                         'postgres_changes',
                         {
-                            event: '*', // * = INSERT / UPDATE / DELETE 全部事件
+                            event: '*',
                             schema: 'public',
                             table: 'book_applications'
                         },
                         async (payload) => {
-                            console.log("📢 book_applications 发生数据库变更",payload.event,payload.new,payload.old);
-                            // 数据库发生变化，立刻重新拉取全部申请数据
+                            console.log("✅[Realtime收到变更事件]", payload.event, payload.new, payload.old);
                             await loadBookApplicationsFromDB();
-                            // 更新管理员小红气泡角标
                             updateAdminApplicationBadge();
 
-                            // --- 用户端：如果当前正处在【我添加的】tab，立刻刷新我的申请列表UI ---
+                            // 用户端，如果现在在「我添加的」tab
                             if(currentUser && currentTab === "myapply"){
                                 renderMyApplicationList();
                             }
-
-                            // --- 管理员端：如果审核弹窗现在是打开状态，自动刷新弹窗内审核表格 ---
-                            const adminAppModal = $('adminAppModal');
+                            // 管理员弹窗打开状态自动重绘弹窗
+                            const adminAppModal = document.getElementById('adminAppModal');
                             if(adminAppModal && adminAppModal.classList.contains('active')){
                                 renderAdminApplicationModalContent();
                             }
                         }
                     )
-                    .subscribe((status)=>{
-                        console.log("📢申请实时订阅状态：",status);
+                    .subscribe((status, err)=>{
+                        console.log("📡Realtime订阅状态 status=", status, "error=", err);
+                        if(err){
+                            console.error("❌Realtime订阅出错",err);
+                        }
                     });
             }
 
-            /** 页面卸载，清理订阅，防止内存泄漏 */
             window.addEventListener('beforeunload',()=>{
                 if(bookApplicationRealtimeChannel){
                     supabaseClient.removeChannel(bookApplicationRealtimeChannel);
