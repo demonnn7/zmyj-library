@@ -1274,7 +1274,7 @@
             let previousShowUnreadOnly = false;  // 进入作者筛选前的"只看未读"状态
             let previousPageBeforeAuthor = 1;  // 进入作者筛选前的页码
             let isAddingBook = false;  // 添加锁
-            let bookApplicationRealtimeChannel = null;
+            let bookAppSignalChannel = null;
 
             // ========= 申请新增图书 =========
             let BOOK_APPLICATIONS = [];
@@ -2246,49 +2246,44 @@
                 }
             }
 
-            /** 开启申请表实时订阅，页面初始化调用一次 */
-            function setupBookApplicationRealtime(){
-                if(bookApplicationRealtimeChannel){
-                    supabaseClient.removeChannel(bookApplicationRealtimeChannel);
-                    bookApplicationRealtimeChannel = null;
+            /** 开启申请表广播信号订阅 */
+            function setupBookApplicationRealtimeSignal(){
+                // 清理旧频道防止重复订阅
+                if(bookAppSignalChannel){
+                    supabaseClient.removeChannel(bookAppSignalChannel);
+                    bookAppSignalChannel = null;
                 }
 
-                bookApplicationRealtimeChannel = supabaseClient
-                    .channel('channel-book-applications')
-                    .on(
-                        'postgres_changes',
-                        {
-                            event: '*',
-                            schema: 'public',
-                            table: 'book_applications'
-                        },
-                        async (payload) => {
-                            console.log("✅[Realtime收到变更事件]", payload.event, payload.new, payload.old);
-                            await loadBookApplicationsFromDB();
-                            updateAdminApplicationBadge();
+                bookAppSignalChannel = supabaseClient.channel('channel-book-app-signal')
+                .on(
+                    'broadcast',
+                    { event: '*' },
+                    async (payload) => {
+                        console.log("📢 申请表更新", payload);
+                        // 收到信号，重新拉取完整申请列表
+                        await loadBookApplicationsFromDB();
+                        updateAdminApplicationBadge();
 
-                            // 用户端，如果现在在「我添加的」tab
-                            if(currentUser && currentTab === "myapply"){
-                                renderMyApplicationList();
-                            }
-                            // 管理员弹窗打开状态自动重绘弹窗
-                            const adminAppModal = document.getElementById('adminAppModal');
-                            if(adminAppModal && adminAppModal.classList.contains('active')){
-                                renderAdminApplicationModalContent();
-                            }
+                        // 用户处于我的申请tab，刷新我的申请列表
+                        if(currentUser && currentTab === "myapply"){
+                            renderMyApplicationList();
                         }
-                    )
-                    .subscribe((status, err)=>{
-                        console.log("📡Realtime订阅状态 status=", status, "error=", err);
-                        if(err){
-                            console.error("❌Realtime订阅出错",err);
+                        // 如果管理员审核弹窗是打开状态，自动刷新弹窗表格
+                        const adminAppModal = document.getElementById('adminAppModal');
+                        if(adminAppModal && adminAppModal.classList.contains('active')){
+                            renderAdminApplicationModalContent();
                         }
-                    });
+                    }
+                )
+                .subscribe((status,err)=>{
+                    console.log("📢 book‑app‑signal 订阅状态：", status, err??"无错误");
+                });
             }
 
+            // 页面卸载清理频道，防止内存泄漏
             window.addEventListener('beforeunload',()=>{
-                if(bookApplicationRealtimeChannel){
-                    supabaseClient.removeChannel(bookApplicationRealtimeChannel);
+                if(bookAppSignalChannel){
+                    supabaseClient.removeChannel(bookAppSignalChannel);
                 }
             });
 
@@ -7171,7 +7166,7 @@
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
 
-                setupBookApplicationRealtime();
+                setupBookApplicationRealtimeSignal();
 
                 renderTableHeader();
                 renderFilterPanel();
