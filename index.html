@@ -2248,7 +2248,6 @@
 
             /** 开启申请表广播信号订阅 */
             function setupBookApplicationRealtimeSignal(){
-                // 清理旧频道防止重复订阅
                 if(bookAppSignalChannel){
                     supabaseClient.removeChannel(bookAppSignalChannel);
                     bookAppSignalChannel = null;
@@ -2257,18 +2256,14 @@
                 bookAppSignalChannel = supabaseClient.channel('channel-book-app-signal')
                 .on(
                     'broadcast',
-                    { event: '*' },
                     async (payload) => {
                         console.log("📢 申请表更新", payload);
-                        // 收到信号，重新拉取完整申请列表
                         await loadBookApplicationsFromDB();
                         updateAdminApplicationBadge();
 
-                        // 用户处于我的申请tab，刷新我的申请列表
                         if(currentUser && currentTab === "myapply"){
                             renderMyApplicationList();
                         }
-                        // 如果管理员审核弹窗是打开状态，自动刷新弹窗表格
                         const adminAppModal = document.getElementById('adminAppModal');
                         if(adminAppModal && adminAppModal.classList.contains('active')){
                             renderAdminApplicationModalContent();
@@ -2276,11 +2271,10 @@
                     }
                 )
                 .subscribe((status,err)=>{
-                    console.log("📢 book‑app‑signal 订阅状态：", status, err??"无错误");
+                    console.log("📢 订阅状态：", status, err??"无错误");
                 });
             }
 
-            // 页面卸载清理频道，防止内存泄漏
             window.addEventListener('beforeunload',()=>{
                 if(bookAppSignalChannel){
                     supabaseClient.removeChannel(bookAppSignalChannel);
