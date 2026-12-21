@@ -2246,8 +2246,9 @@
                 }
             }
 
-            /** 开启申请表广播信号订阅 */
+            /** 申请表前端广播订阅：接收别的浏览器发来的变更信号 */
             function setupBookApplicationRealtimeSignal(){
+                //销毁旧频道，防止重复订阅
                 if(bookAppSignalChannel){
                     supabaseClient.removeChannel(bookAppSignalChannel);
                     bookAppSignalChannel = null;
@@ -2256,14 +2257,18 @@
                 bookAppSignalChannel = supabaseClient.channel('channel-book-app-signal')
                 .on(
                     'broadcast',
+                    { event: 'app_change' }, //事件名，发送和接收必须完全一致
                     async (payload) => {
-                        console.log("📢 申请表更新", payload);
+                        console.log("📢收到申请表广播信号",payload);
+                        //收到信号，重新拉申请数据
                         await loadBookApplicationsFromDB();
                         updateAdminApplicationBadge();
 
+                        // 用户如果在「我添加的」tab，刷新我的申请列表
                         if(currentUser && currentTab === "myapply"){
                             renderMyApplicationList();
                         }
+                        // 如果管理员审核弹窗处于打开状态，自动刷新弹窗表格
                         const adminAppModal = document.getElementById('adminAppModal');
                         if(adminAppModal && adminAppModal.classList.contains('active')){
                             renderAdminApplicationModalContent();
@@ -2271,15 +2276,17 @@
                     }
                 )
                 .subscribe((status,err)=>{
-                    console.log("📢 订阅状态：", status, err??"无错误");
+                    console.log("📢申请表广播订阅状态：", status, err??"无错误");
                 });
             }
 
+            //页面卸载，清理channel，内存泄漏
             window.addEventListener('beforeunload',()=>{
                 if(bookAppSignalChannel){
                     supabaseClient.removeChannel(bookAppSignalChannel);
                 }
             });
+
 
             /**
              * 查重：同时检查主BOOKS表 和 BOOK_APPLICATIONS申请表，同名返回true
@@ -2420,6 +2427,11 @@
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
                 renderMyApplicationList();
+                await supabaseClient.channel('channel-book-app-signal').send({
+                    type: 'broadcast',
+                    event: 'app_change',
+                    payload: { op: "application_updated" }
+                });
                 return true;
             }
 
@@ -2474,6 +2486,11 @@
                 await loadBooksFromDB();
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
+                await supabaseClient.channel('channel-book-app-signal').send({
+                    type: 'broadcast',
+                    event: 'app_change',
+                    payload: { op: "application_updated" }
+                });
                 showToast("✅ 已添加","success");
                 return true;
             }
@@ -2497,6 +2514,11 @@
 
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
+                await supabaseClient.channel('channel-book-app-signal').send({
+                    type: 'broadcast',
+                    event: 'app_change',
+                    payload: { op: "application_updated" }
+                });
                 showToast("已拒绝","success");
                 return true;
             }
@@ -2771,6 +2793,12 @@
                 updateAdminApplicationBadge();
                 renderMyApplicationList();
                 closeApplyModal();
+
+                await supabaseClient.channel('channel-book-app-signal').send({
+                    type: 'broadcast',
+                    event: 'app_change',
+                    payload: { op: "application_updated" }
+                });
                 showToast("✅ 提交成功","success");
                 return rpcData;
             }
@@ -3713,6 +3741,11 @@
                     await loadBookApplicationsFromDB();
                     updateAdminApplicationBadge();
                     renderMyApplicationList();
+                    await supabaseClient.channel('channel-book-app-signal').send({
+                        type: 'broadcast',
+                        event: 'app_change',
+                        payload: { op: "application_updated" }
+                    });
                     showToast("✅修改成功","success");
                 }
             }
