@@ -1181,6 +1181,7 @@
                 ],
                 characterTags: ['伯牙子期', '赵章', '林章'] 
             };
+            
 
             let OPTIONS_BACKUP = null;
 
@@ -1262,6 +1263,11 @@
 
             let adminAppModalPage = 1;
             const adminAppModalPageSize = 10;
+
+            let isViewMyApplyTab = false;
+            let myApplyPage = 1;
+            const myApplyPageSize = 10;
+            let myApplyDataSource = [];
 
             let editingBookId = null;
             let toastTimer = null;
@@ -1551,7 +1557,6 @@
                     }
 
                     await loadBookApplicationsFromDB();
-                    renderMyApplicationList();
                     updateAdminApplicationBadge();
 
                     const my = BOOK_APPLICATIONS.filter(x => x.apply_user_id === currentUser.id);
@@ -2256,7 +2261,9 @@
                     lastAppSnapshot = snap;
                     updateAdminApplicationBadge();
                     if (currentUser && currentTab === "myapply") {
-                        renderMyApplicationList();
+                        myApplyDataSource = BOOK_APPLICATIONS.filter(x=>x.apply_user_id === currentUser.id);
+                        myApplyCount.textContent = myApplyDataSource.length;
+                        renderBooksForMyApply();
                     }
                     const adminAppModal = document.getElementById("adminAppModal");
                     if (adminAppModal && adminAppModal.classList.contains('active')) {
@@ -2438,7 +2445,11 @@
                 }
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
-                renderMyApplicationList();
+                if(currentTab === "myapply" && currentUser){
+                    myApplyDataSource = BOOK_APPLICATIONS.filter(x=>x.apply_user_id === currentUser.id);
+                    myApplyCount.textContent = myApplyDataSource.length;
+                    renderBooksForMyApply();
+                }
                 return true;
             }
 
@@ -2787,7 +2798,11 @@
                 console.log("rpc成功返回",rpcData);
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
-                renderMyApplicationList();
+                if(currentTab === "myapply"){
+                    myApplyDataSource = BOOK_APPLICATIONS.filter(x=>x.apply_user_id === currentUser.id);
+                    myApplyCount.textContent = myApplyDataSource.length;
+                    renderBooksForMyApply();
+                }
                 closeApplyModal();
                 showToast("✅ 提交成功","success");
                 return rpcData;
@@ -3345,97 +3360,109 @@
                 }
             }
 
-            /** 用户：渲染我添加的申请列表 */
-            function renderMyApplicationList() {
-                if(!currentUser) return;
-                if(!BOOK_APPLICATIONS) BOOK_APPLICATIONS = [];
-                // 只取当前登录用户的申请
-                const myApps = BOOK_APPLICATIONS.filter(x=>x.apply_user_id === currentUser.id);
-                myApplyCount.textContent = myApps.length;
-                if(currentTab !== "myapply"){
+            function renderBooksForMyApply(){
+                const tbody = document.getElementById("tableBody");
+                if(!tbody) return;
+                const totalCount = myApplyDataSource.length;
+                const totalPages = Math.max(1, Math.ceil(totalCount / myApplyPageSize));
+                //页码越界保护
+                if(myApplyPage > totalPages) myApplyPage = totalPages;
+
+                const start = (myApplyPage -1)* myApplyPageSize;
+                const pageData = myApplyDataSource.slice(start, start + myApplyPageSize);
+
+                if(pageData.length === 0){
+                    tbody.innerHTML = `<tr><td colspan="12" class="empty-message">📭 无申请记录</td></tr>`;
+                    renderPagination(totalCount, totalPages, myApplyPage);
                     return;
                 }
-                if(myApps.length === 0) {
-                    tableBody.innerHTML = `<tr><td colspan="15" class="empty-message">📭 无申请记录</td></tr>`;
-                    return;
-                }
-                // 表格表头复用主书目，增加状态、操作两列
+
                 let html = '';
-                myApps.forEach(app=>{
-                    // 状态文本
-                    let statusText,statusClass;
-                    if(app.apply_status === "pending") {
+                pageData.forEach((app, idx)=>{
+                    //状态徽章
+                    let statusText, statusClass;
+                    if(app.apply_status === "pending"){
                         statusText = "🟡待审核"; statusClass="status-serializing";
-                    }else if(app.apply_status === "accepted") {
+                    }else if(app.apply_status === "accepted"){
                         statusText = "🟢已添加"; statusClass="status-completed";
                     }else{
                         statusText = "🔴拒绝"; statusClass="status-hiatus";
                     }
-                    // 操作按钮：只有pending待审核允许修改、删除；accepted/rejected禁用
+
+                    //操作按钮
                     let opHtml = "";
-                    if(app.apply_status === "pending") {
+                    if(app.apply_status === "pending"){
                         opHtml = `<button class="btn-sm edit-apply" data-id="${app.id}">✎修改</button>
-                        <button class="btn-sm danger del-apply" data-id="${app.id}">🗑删除申请</button>`;
+            <button class="btn-sm danger del-apply" data-id="${app.id}">🗑删除申请</button>`;
                     }else{
                         opHtml = `<span style="color:#94a3b8;font-size:0.75rem;">不可操作</span>`;
                     }
 
-                    // 复用主书目渲染逻辑渲染每一行，把app当做book对象
-                    html += `<tr>
-                    <td><span class="status-badge ${statusClass}">${statusText}</span></td>
-                    <td><span style="font-weight:500;">${app.title||'-'}</span></td>
-                    <td>${(app.author||'')||'-'}</td>
-                    <td>${(app.platform||[]).map(p=>`<span class="tag-badge">${p}</span>`).join(' ')}</td>
-                    <td>${(app.tags||[]).map(t=>{
-                        const {hue,sat,lig}=getTagColor(t);
-                        return `<span class="tag-badge" style="background:hsl(${hue},${sat}%,${lig}%)">${t}</span>`;
-                    }).join(' ')}</td>
-                    <td><span class="status-badge ${app.status==='未完结'?'status-serializing':'status-completed'}">${app.status||'-'}</span></td>
-                    <td>${app.ending||'-'}</td>
-                    <td>${app.attributes||'-'}</td>
-                    <td style="font-size:1.2rem;">${app.car||'-'}</td>
-                    <td>${app.chapters||'-'}</td>
-                    <td>${(app.link||[]).map(l=>`<a href="${l.url}" target="_blank" class="link-icon">🔗${l.platform}</a>`).join(" ")||'-'}</td>
-                    <td style="min-width:140px;">${opHtml}</td>
-                    </tr>`;
-                });
-                // 修改表头，适配申请列表
-                tableHead.innerHTML = `
-                <tr>
-                    <th>状态</th>
-                    <th>文名</th>
-                    <th>作者</th>
-                    <th>平台</th>
-                    <th>tag</th>
-                    <th>更新状态</th>
-                    <th>结局</th>
-                    <th>属性</th>
-                    <th>🚗</th>
-                    <th>章节</th>
-                    <th>链接</th>
-                    <th>操作</th>
-                </tr>`;
-                tableBody.innerHTML = html;
+                    //tag渲染
+                    const tagHtml = (Array.isArray(app.tags)?app.tags:[])
+                        .map(t=>{
+                            const {hue,sat,lig}=getTagColor(t);
+                            return `<span class="tag-badge" style="background:hsl(${hue},${sat}%,${lig}%)">${t}</span>`;
+                        }).join(' ');
 
-                //绑定事件：修改申请、删除申请
+                    //平台渲染
+                    const platHtml = (Array.isArray(app.platform)?app.platform:[])
+                        .map(p=>`<span class="tag-badge">${p}</span>`).join(' ');
+
+                    //链接渲染
+                    let linkHtml = '-';
+                    if(Array.isArray(app.link) && app.link.length>0){
+                        linkHtml = app.link.map(l=>
+                            `<a href="${l.url}" target="_blank" class="link-icon">🔗${l.platform||'链接'}</a>`
+                        ).join(" ");
+                    }
+
+                    //隔行底色，沿用你现有css，偶数奇数行
+                    const bg = idx%2 ===0 ? '#fff9f9' : '#f5f8ff';
+
+                    html += `<tr style="background:${bg};">
+            <td><span class="status-badge ${statusClass}">${statusText}</span></td>
+            <td>${app.title||'-'}</td>
+            <td>${app.author||'-'}</td>
+            <td>${platHtml}</td>
+            <td>${tagHtml}</td>
+            <td><span class="status-badge ${app.status==='未完结'?'status-serializing':'status-completed'}">${app.status||'-'}</span></td>
+            <td>${app.ending||'-'}</td>
+            <td>${app.attributes||'-'}</td>
+            <td style="font-size:1.2rem;">${app.car||'-'}</td>
+            <td>${app.chapters||'-'}</td>
+            <td>${linkHtml}</td>
+            <td style="min-width:140px;">${opHtml}</td>
+            </tr>`;
+                });
+                tbody.innerHTML = html;
+
+                //分页：复用你原版renderPagination，依靠内部isViewMyApplyTab分支处理翻页
+                renderPagination(totalCount, totalPages, myApplyPage);
+
+                //绑定修改、删除按钮
                 document.querySelectorAll('.edit-apply').forEach(btn=>{
-                    btn.addEventListener('click',()=>{
-                        const aid = parseInt(btn.dataset.id);
+                    btn.onclick = function(){
+                        const aid = parseInt(this.dataset.id);
                         openEditApplyModal(aid);
-                    });
+                    }
                 });
                 document.querySelectorAll('.del-apply').forEach(btn=>{
-                    btn.addEventListener('click',async ()=>{
-                        const aid = parseInt(btn.dataset.id);
+                    btn.onclick = async function(){
+                        const aid = parseInt(this.dataset.id);
                         const ok = await deleteMyApplication(aid);
                         if(ok){
                             await loadBookApplicationsFromDB();
-                            renderMyApplicationList();
+                            myApplyDataSource = BOOK_APPLICATIONS.filter(x=>x.apply_user_id === currentUser.id);
+                            myApplyCount.textContent = myApplyDataSource.length;
+                            renderBooksForMyApply();
                             showToast("已删除","success");
                         }
-                    });
+                    }
                 });
             }
+
+
 
             function renderAdminAppPagination() {
                 const pageSize = adminAppModalPageSize;
@@ -4984,6 +5011,10 @@
             // ================================================================
 
             function renderPagination(total, totalPages, current) {
+                const myPagiWrap = document.getElementById("myApplyPaginationWrap");
+                if(myPagiWrap) myPagiWrap.remove();
+                const oldMainPagi = document.getElementById("paginationControls");
+                if(oldMainPagi) oldMainPagi.remove();
                 removePagination();
 
                 const tableContainer = document.getElementById('mainTableContainer');
@@ -5070,11 +5101,19 @@
                 firstBtn.style.cssText = `padding:${isMobile ? '0.15rem 0.6rem' : '0.2rem 0.8rem'}; font-size:${isMobile ? '0.65rem' : '0.8rem'}; cursor:${isZeroData ? 'not-allowed' : 'pointer'}; border-radius:30px; border:1px solid #cbd5e1; background:${isZeroData ? '#f1f5f9' : 'transparent'}; color:#1e293b;`;
                 firstBtn.disabled = isZeroData || current <= 1;
                 firstBtn.addEventListener('click', () => {
-                    if (currentPage > 1 && displayTotal > 0) {
-                        currentPage = 1;
-                        renderBooks(currentFilter);
+                    if (displayTotal > 0) {
+                        if(isViewMyApplyTab){
+                            myApplyPage = 1;
+                            renderBooksForMyApply();
+                        }else{
+                            if (currentPage > 1) {
+                                currentPage = 1;
+                                renderBooks(currentFilter);
+                            }
+                        }
                     }
                 });
+
                 paginationDiv.appendChild(firstBtn);
                 
                 // 上一页按钮
@@ -5084,11 +5123,21 @@
                 prevBtn.style.cssText = `padding:${isMobile ? '0.15rem 0.6rem' : '0.2rem 0.8rem'}; font-size:${isMobile ? '0.65rem' : '0.8rem'}; cursor:${isZeroData ? 'not-allowed' : 'pointer'}; border-radius:30px; border:1px solid #cbd5e1; background:${isZeroData ? '#f1f5f9' : 'transparent'}; color:#1e293b;`;
                 prevBtn.disabled = isZeroData || current <= 1;
                 prevBtn.addEventListener('click', () => {
-                    if (currentPage > 1 && displayTotal > 0) {
-                        currentPage--;
-                        renderBooks(currentFilter);
+                    if (displayTotal > 0) {
+                        if(isViewMyApplyTab){
+                            if(myApplyPage>1){
+                                myApplyPage--;
+                                renderBooksForMyApply();
+                            }
+                        }else{
+                            if (currentPage > 1) {
+                                currentPage--;
+                                renderBooks(currentFilter);
+                            }
+                        }
                     }
                 });
+
                 paginationDiv.appendChild(prevBtn);
                 
                 // 页码信息
@@ -5124,8 +5173,13 @@
                         e.preventDefault();
                         const val = parseInt(this.value);
                         if (val >= 1 && val <= displayTotalPages) {
-                            currentPage = val;
-                            renderBooks(currentFilter);
+                            if(isViewMyApplyTab){
+                                myApplyPage = val;
+                                renderBooksForMyApply();
+                            }else{
+                                currentPage = val;
+                                renderBooks(currentFilter);
+                            }
                         } else {
                             showToast('请输入 1-' + displayTotalPages + ' 之间的页码', 'error');
                             this.value = current;
@@ -5165,8 +5219,13 @@
                     if (displayTotal === 0) return;
                     const val = parseInt(jumpInput.value);
                     if (val >= 1 && val <= displayTotalPages) {
-                        currentPage = val;
-                        renderBooks(currentFilter);
+                        if(isViewMyApplyTab){
+                            myApplyPage = val;
+                            renderBooksForMyApply();
+                        }else{
+                            currentPage = val;
+                            renderBooks(currentFilter);
+                        }
                     } else {
                         showToast('请输入 1-' + displayTotalPages + ' 之间的页码', 'error');
                         jumpInput.value = current;
@@ -5181,11 +5240,21 @@
                 nextBtn.disabled = isZeroData || current >= displayTotalPages;
                 nextBtn.style.cssText = `padding:${isMobile ? '0.15rem 0.6rem' : '0.2rem 0.8rem'}; font-size:${isMobile ? '0.65rem' : '0.8rem'}; cursor:${isZeroData ? 'not-allowed' : 'pointer'}; border-radius:30px; border:1px solid #cbd5e1; background:${isZeroData ? '#f1f5f9' : 'transparent'}; color:#1e293b;`;
                 nextBtn.addEventListener('click', () => {
-                    if (currentPage < displayTotalPages && displayTotal > 0) {
-                        currentPage++;
-                        renderBooks(currentFilter);
+                    if (displayTotal > 0) {
+                        if(isViewMyApplyTab){
+                            if(myApplyPage < displayTotalPages){
+                                myApplyPage++;
+                                renderBooksForMyApply();
+                            }
+                        }else{
+                            if (currentPage < displayTotalPages) {
+                                currentPage++;
+                                renderBooks(currentFilter);
+                            }
+                        }
                     }
                 });
+
                 paginationDiv.appendChild(nextBtn);
                 
                 // 尾页按钮
@@ -5195,11 +5264,19 @@
                 lastBtn.disabled = isZeroData || current >= displayTotalPages;
                 lastBtn.style.cssText = `padding:${isMobile ? '0.15rem 0.6rem' : '0.2rem 0.8rem'}; font-size:${isMobile ? '0.65rem' : '0.8rem'}; cursor:${isZeroData ? 'not-allowed' : 'pointer'}; border-radius:30px; border:1px solid #cbd5e1; background:${isZeroData ? '#f1f5f9' : 'transparent'}; color:#1e293b;`;
                 lastBtn.addEventListener('click', () => {
-                    if (currentPage < displayTotalPages && displayTotal > 0) {
-                        currentPage = displayTotalPages;
-                        renderBooks(currentFilter);
+                    if (displayTotal > 0) {
+                        if(isViewMyApplyTab){
+                            myApplyPage = displayTotalPages;
+                            renderBooksForMyApply();
+                        }else{
+                            if (currentPage < displayTotalPages) {
+                                currentPage = displayTotalPages;
+                                renderBooks(currentFilter);
+                            }
+                        }
                     }
                 });
+
                 paginationDiv.appendChild(lastBtn);
             }
 
@@ -7288,7 +7365,11 @@
                 
                 // 选项卡切换
                 tabAll.addEventListener('click', function() {
+                    isViewMyApplyTab = false;
                     renderTableHeader(); 
+                    if (document.getElementById("myApplyPaginationWrap")) {
+                        document.getElementById("myApplyPaginationWrap").remove();
+                    }
                     if (isAuthorMode) {
                         // 切换到全部文章，保留作者筛选
                         currentTab = 'all';
@@ -7306,7 +7387,11 @@
                 });
 
                 tabRead.addEventListener('click', function() {
+                    isViewMyApplyTab = false;
                     renderTableHeader(); 
+                    if (document.getElementById("myApplyPaginationWrap")) {
+                        document.getElementById("myApplyPaginationWrap").remove();
+                    }
                     if (!currentUser) {
                         showToast('请先登录查看已读文章', 'error');
                         return;
@@ -7320,7 +7405,11 @@
                 });
 
                 tabWant.addEventListener('click', function() {
+                    isViewMyApplyTab = false;
                     renderTableHeader(); 
+                    if (document.getElementById("myApplyPaginationWrap")) {
+                        document.getElementById("myApplyPaginationWrap").remove();
+                    }
                     if (!currentUser) {
                         showToast('请先登录查看想看文章', 'error');
                         return;
@@ -7478,11 +7567,32 @@
                             return;
                         }
                         currentTab = 'myapply';
+                        isViewMyApplyTab = true;
                         document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
                         tabMyApply.classList.add('active');
+                        myApplyPage = 1;
                         await loadBookApplicationsFromDB();
                         updateAdminApplicationBadge();
-                        renderMyApplicationList();
+                        myApplyDataSource = BOOK_APPLICATIONS.filter(x=>x.apply_user_id === currentUser.id);
+                        myApplyCount.textContent = myApplyDataSource.length;
+                        const tableHeadDom = document.getElementById("tableHead");
+                        tableHeadDom.innerHTML = `
+                <tr>
+                    <th>状态</th>
+                    <th>文名</th>
+                    <th>作者</th>
+                    <th>平台</th>
+                    <th>tag</th>
+                    <th>更新状态</th>
+                    <th>结局</th>
+                    <th>属性</th>
+                    <th>🚗</th>
+                    <th>章节</th>
+                    <th>链接</th>
+                    <th>操作</th>
+                </tr>
+                        `;
+                        renderBooksForMyApply();
                     });
                 }
 
