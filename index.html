@@ -1274,7 +1274,10 @@
             let previousShowUnreadOnly = false;  // 进入作者筛选前的"只看未读"状态
             let previousPageBeforeAuthor = 1;  // 进入作者筛选前的页码
             let isAddingBook = false;  // 添加锁
-            let bookApplicationsRealtimeChannel = null;
+            let applicationPollTimer = null;
+            let lastAppSnapshot = null;
+            const POLL_ACTIVE = 4000; // 前台可见时 6s 一次
+
 
             // ========= 申请新增图书 =========
             let BOOK_APPLICATIONS = [];
@@ -2246,48 +2249,55 @@
                 }
             }
 
-            function setupBookApplicationsRealtime(){
-                //清理旧通道，防止重复订阅
-                if(bookApplicationsRealtimeChannel){
-                    supabaseClient.removeChannel(bookApplicationsRealtimeChannel);
-                    bookApplicationsRealtimeChannel = null;
-                }
-
-                bookApplicationsRealtimeChannel = supabaseClient.channel('book‑applications‑channel')
-                .on('postgres_changes',
-                    {
-                        event:'*',
-                        schema:'public',
-                        table:'book_applications'
-                    },
-                    async (payload)=>{
-                        console.log("📔 book_applications 收到数据库原生变更推送", payload);
-                        // 收到数据库推送，调用原有RPC重新加载申请列表
-                        await loadBookApplicationsFromDB();
-                        updateAdminApplicationBadge();
-
-                        //普通用户：处于我的申请tab，刷新列表UI
-                        if(currentUser && currentTab === "myapply"){
-                            renderMyApplicationList();
-                        }
-                        //管理员：审核弹窗打开状态，刷新弹窗表格
-                        const adminAppModal = document.getElementById("adminAppModal");
-                        if(adminAppModal && adminAppModal.classList.contains('active')){
-                            renderAdminApplicationModalContent();
-                        }
+            async function pollBookApplicationTask() {
+                await loadBookApplicationsFromDB();
+                const snap = JSON.stringify(BOOK_APPLICATIONS);
+                if (lastAppSnapshot !== snap) {
+                    lastAppSnapshot = snap;
+                    updateAdminApplicationBadge();
+                    if (currentUser && currentTab === "myapply") {
+                        renderMyApplicationList();
                     }
-                )
-                .subscribe((status,err)=>{
-                    console.log("📔申请表postgres_changes订阅状态：", status, err ?? "无错误");
-                });
+                    const adminAppModal = document.getElementById("adminAppModal");
+                    if (adminAppModal && adminAppModal.classList.contains('active')) {
+                        renderAdminApplicationModalContent();
+                    }
+                }
             }
 
-            //页面卸载，销毁通道，内存泄漏防护
-            window.addEventListener('beforeunload',()=>{
-                if(bookApplicationsRealtimeChannel){
-                    supabaseClient.removeChannel(bookApplicationsRealtimeChannel);
+            // 启动前台轮询
+            function startAppPoll() {
+                stopAppPoll();
+                pollBookApplicationTask();
+                applicationPollTimer = setInterval(pollBookApplicationTask, POLL_ACTIVE);
+            }
+
+            // 停止轮询
+            function stopAppPoll() {
+                if (applicationPollTimer) {
+                    clearInterval(applicationPollTimer);
+                    applicationPollTimer = null;
                 }
+            }
+
+            // 页面可见性切换
+            function onVisibilityChange() {
+                if (document.hidden) {
+                    // 切后台：直接停轮询，不再发请求
+                    stopAppPoll();
+                } else {
+                    // 切回页面：立刻刷新一次，重启轮询
+                    pollBookApplicationTask();
+                    startAppPoll();
+                }
+            }
+
+            window.addEventListener('visibilitychange', onVisibilityChange);
+
+            window.addEventListener('beforeunload', () => {
+                stopAppPoll();
             });
+
 
            
             /**
@@ -7168,7 +7178,7 @@
                 await loadBookApplicationsFromDB();
                 updateAdminApplicationBadge();
 
-                setupBookApplicationsRealtime();
+                startAppPoll();
 
                 renderTableHeader();
                 renderFilterPanel();
